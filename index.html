@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>反馈与客服请求 - 管理页面</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; margin: 0; padding: 24px; background: #fafafa; color: #222; }
+    h1 { font-size: 20px; margin: 0 0 16px; }
+    .config { background: #fffbe6; border: 1px solid #ffe58f; padding: 12px; border-radius: 8px; margin-bottom: 12px; }
+    .config input { width: 360px; max-width: 80vw; padding: 8px 10px; border: 1px solid #e5e5e5; border-radius: 8px; }
+    .config button { margin-left: 8px; padding: 8px 12px; border-radius: 8px; border: 1px solid #ddd; background: #fff; cursor: pointer; }
+    .warn { color: #a15c00; font-size: 12px; margin-top: 6px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab { padding: 8px 12px; border-radius: 8px; border: 1px solid #eee; background: #fff; cursor: pointer; }
+    .tab.active { background: #fbe7ee; border-color: #f4c6d9; color: #c2185b; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .table-wrap { overflow: auto; background: #fff; border: 1px solid #eee; border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; min-width: 900px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #f0f0f0; text-align: left; vertical-align: top; font-size: 14px; }
+    th { background: #fafafa; font-weight: 600; position: sticky; top: 0; }
+    tr:hover td { background: #fff7fa; }
+    .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+    input[type="text"].search { padding: 8px 10px; border: 1px solid #e5e5e5; border-radius: 8px; min-width: 260px; }
+    .muted { color: #777; font-size: 12px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; font-size: 12px; }
+    .badge.pending { background: #fff3cd; color: #8a6d3b; }
+    .badge.open { background: #e7f3ff; color: #0b5ed7; }
+  </style>
+</head>
+<body>
+  <h1>反馈与客服请求</h1>
+
+  <div class="config">
+    <label>后端地址（含协议）：</label>
+    <input id="backend" placeholder="https://你的后端域名或IP:端口" />
+    <button id="save">保存</button>
+    <span class="muted">保存后将用于调用 /api/admin/feedbacks 与 /api/admin/support-requests</span>
+    <div class="warn">提示：若本页通过 HTTPS 打开，而后端是 HTTP，将被浏览器拦截（混合内容）。你也可直接访问后端同源页面 /admin/feedback-dashboard。</div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-target="panel-feedback">反馈列表</button>
+    <button class="tab" data-target="panel-support">客服请求</button>
+  </div>
+
+  <div id="panel-feedback" class="panel active">
+    <div class="toolbar">
+      <input id="search-feedback" class="search" type="text" placeholder="按内容/分类搜索" />
+      <span class="muted" id="count-feedback"></span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>分类</th>
+            <th>内容</th>
+            <th>设备信息</th>
+            <th>版本</th>
+            <th>用户ID</th>
+            <th>状态</th>
+            <th>创建时间</th>
+          </tr>
+        </thead>
+        <tbody id="tbody-feedback"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="panel-support" class="panel">
+    <div class="toolbar">
+      <input id="search-support" class="search" type="text" placeholder="按描述/类型/联系方式搜索" />
+      <span class="muted" id="count-support"></span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>问题类型</th>
+            <th>描述</th>
+            <th>联系方式</th>
+            <th>用户ID</th>
+            <th>设备信息</th>
+            <th>版本</th>
+            <th>状态</th>
+            <th>创建时间</th>
+          </tr>
+        </thead>
+        <tbody id="tbody-support"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const $ = s => document.querySelector(s);
+    const $$ = s => Array.from(document.querySelectorAll(s));
+
+    function getBackendBase() {
+      return localStorage.getItem('backend_base') || '';
+    }
+
+    function setBackendBase(v) {
+      localStorage.setItem('backend_base', v);
+    }
+
+    function sanitize(text) {
+      if (text === null || text === undefined) return '';
+      return String(text).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+
+    function renderFeedbackRows(data) {
+      const q = $('#search-feedback').value.trim().toLowerCase();
+      const filtered = data.filter(item => !q || (item.content||'').toLowerCase().includes(q) || (item.category||'').toLowerCase().includes(q));
+      $('#count-feedback').textContent = `共 ${filtered.length} 条`;
+      $('#tbody-feedback').innerHTML = filtered.map(item => `
+        <tr>
+          <td class="muted">${sanitize(item.id)}</td>
+          <td>${sanitize(item.category)}</td>
+          <td>${sanitize(item.content)}</td>
+          <td class="muted">${sanitize(item.device_info)}</td>
+          <td class="muted">${sanitize(item.app_version)}</td>
+          <td class="muted">${sanitize(item.user_id)}</td>
+          <td><span class="badge pending">${sanitize(item.status)}</span></td>
+          <td class="muted">${sanitize(item.created_at)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderSupportRows(data) {
+      const q = $('#search-support').value.trim().toLowerCase();
+      const filtered = data.filter(item => !q || (item.description||'').toLowerCase().includes(q) || (item.issue_type||'').toLowerCase().includes(q) || (item.contact_info||'').toLowerCase().includes(q));
+      $('#count-support').textContent = `共 ${filtered.length} 条`;
+      $('#tbody-support').innerHTML = filtered.map(item => `
+        <tr>
+          <td class="muted">${sanitize(item.id)}</td>
+          <td>${sanitize(item.issue_type)}</td>
+          <td>${sanitize(item.description)}</td>
+          <td class="muted">${sanitize(item.contact_info)}</td>
+          <td class="muted">${sanitize(item.user_id)}</td>
+          <td class="muted">${sanitize(item.device_info)}</td>
+          <td class="muted">${sanitize(item.app_version)}</td>
+          <td><span class="badge open">${sanitize(item.status)}</span></td>
+          <td class="muted">${sanitize(item.created_at)}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadData() {
+      const base = getBackendBase();
+      if (!base) {
+        alert('请先在顶部输入后端地址（含协议）并保存');
+        return;
+      }
+      try {
+        const [fbRes, srRes] = await Promise.all([
+          fetch(`${base}/api/admin/feedbacks`),
+          fetch(`${base}/api/admin/support-requests`)
+        ]);
+        const [feedbacks, supportRequests] = await Promise.all([fbRes.json(), srRes.json()]);
+        window.__feedbacks = Array.isArray(feedbacks) ? feedbacks : [];
+        window.__supportRequests = Array.isArray(supportRequests) ? supportRequests : [];
+        renderFeedbackRows(window.__feedbacks);
+        renderSupportRows(window.__supportRequests);
+      } catch (e) {
+        console.error('加载数据失败', e);
+        alert('加载失败：请检查后端地址是否可达，或是否触发了混合内容限制');
+      }
+    }
+
+    // UI Init
+    $('#backend').value = getBackendBase();
+    $('#save').addEventListener('click', () => {
+      const v = $('#backend').value.trim();
+      if (!v) return;
+      setBackendBase(v);
+      loadData();
+    });
+
+    $$('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        $$('.tab').forEach(b => b.classList.remove('active'));
+        $$('.panel').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.getAttribute('data-target');
+        document.getElementById(target).classList.add('active');
+      });
+    });
+
+    // 初次加载（若已保存地址则自动加载）
+    if (getBackendBase()) {
+      loadData();
+      setInterval(loadData, 60000);
+    }
+  </script>
+</body>
+</html> 
